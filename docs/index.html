@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Construction AP Unifier</title>
+<meta name="description" content="Three construction accounting sources unified into one invoice API with generic filters, cursor pagination, a polling change feed and PO 3-way matching.">
+<style>
+  :root {
+    --bg: #f7f6f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6860; --line: #e3e0d8;
+    --accent: #1f6f4a; --warn: #a15c00; --bad: #b42318; --code: #f1efe9;
+    --legacy: #6d4c9f; --cloud: #1f5fa8; --csv: #8a6d1f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #a09d94; --line: #33322f;
+      --accent: #57c08d; --warn: #e3a14a; --bad: #f07a70; --code: #262624;
+      --legacy: #b49ae0; --cloud: #7fb2ec; --csv: #d9bd6a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
+  header h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  header p { margin: 0 0 4px; color: var(--muted); max-width: 760px; }
+  header a { color: var(--accent); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-top: 20px; }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  h2 small { font-weight: 400; color: var(--muted); }
+  h3 { font-size: 16px; margin: 0 0 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  pre, code { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { background: var(--code); border-radius: 8px; padding: 12px; overflow: auto; max-height: 320px; margin: 10px 0 0; white-space: pre; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button[aria-pressed="true"], button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tabs, .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  #filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+  label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  input, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+  #api { display: block; margin-top: 12px; padding: 8px 10px; background: var(--code); border-radius: 7px; overflow-x: auto; white-space: nowrap; }
+  .table-wrap { overflow-x: auto; margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; min-width: 640px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr.sel { background: var(--code); }
+  td.empty { text-align: center; color: var(--muted); cursor: default; }
+  .src { font: 11px/1 ui-monospace, Menlo, monospace; padding: 3px 6px; border-radius: 5px; border: 1px solid currentColor; }
+  .src.legacy-sql { color: var(--legacy); } .src.cloud-json { color: var(--cloud); } .src.csv-export { color: var(--csv); }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; color: #fff; white-space: nowrap; }
+  .badge.matched { background: var(--accent); } .badge.exception { background: var(--bad); } .badge.no_po { background: var(--warn); }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .findings { margin: 0; padding-left: 18px; }
+  .poll { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+  .poll ul { margin: 4px 0 0; padding-left: 18px; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 760px) { .split { grid-template-columns: 1fr; } header h1 { font-size: 23px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Construction AP Unifier</h1>
+    <p>Three accounting systems a contractor might run (an on-prem SQL export, a cloud JSON API and a spreadsheet CSV) normalized into one invoice model. One query surface, cursor pagination, events for a system with no webhooks, and PO/receipt 3-way matching.</p>
+    <p class="muted">A demo by Devansh Khare. All data is mock. Not affiliated with any vendor. <a href="https://github.com/kharedevansh11/construction-ap-unifier">Source and tests</a></p>
+  </header>
+
+  <section>
+    <h2>1. Raw sources <small>· same kind of record, three shapes</small></h2>
+    <p class="muted">Job numbers, cost codes, dates, money and status all arrive in different formats.</p>
+    <div class="tabs">
+      <button data-raw="legacy-sql">On-prem SQL export</button>
+      <button data-raw="cloud-json">Cloud JSON API</button>
+      <button data-raw="csv-export">CSV export</button>
+    </div>
+    <pre id="raw"></pre>
+  </section>
+
+  <section>
+    <h2>2. One query over every source <small>· <span id="count"></span></small></h2>
+    <div id="filters">
+      <label>Source
+        <select id="f-source"><option value="">Any</option><option>legacy-sql</option><option>cloud-json</option><option>csv-export</option></select>
+      </label>
+      <label>Status
+        <select id="f-status"><option value="">Any</option><option>open</option><option>approved</option><option>paid</option><option>void</option></select>
+      </label>
+      <label>Vendor <input id="f-vendor" placeholder="acme concrete"></label>
+      <label>Job <input id="f-job" placeholder="24118 or 24-118"></label>
+      <label>Min amount ($) <input id="f-min" type="number" min="0" step="100" placeholder="10000"></label>
+    </div>
+    <code id="api"></code>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Source</th><th>Invoice</th><th>Vendor</th><th>Job</th><th style="text-align:right">Amount</th><th>Status</th><th>3-way match</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="row"><button id="prev">← Prev</button><button id="next">Next →</button><span class="muted">Keyset cursor on (updated_at, id), stable while records change</span></div>
+  </section>
+
+  <div class="split">
+    <section>
+      <h2>3. Invoice detail and 3-way match</h2>
+      <div id="detail"></div>
+    </section>
+    <section>
+      <h2>4. Webhooks where none exist</h2>
+      <p class="muted">The on-prem system has no events. Each poll re-reads it, diffs against the last snapshot and emits webhook-style events.</p>
+      <div class="row"><button id="poll" class="primary">Poll legacy system</button><button id="reset">Reset</button></div>
+      <div id="feed"></div>
+    </section>
+  </div>
+
+  <footer>Runs entirely in your browser. TypeScript engine with unit tests; see the repository README for design notes and limits.</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
