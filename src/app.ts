@@ -1,9 +1,11 @@
 import { cloudJson, csvExport, csvExportedAt, legacySql } from './data.ts';
-import { diff, filterInvoices, paginate, threeWayMatch, unify, type InvoiceFilter } from './engine.ts';
+import { diff, filterInvoices, paginate, threeWayMatch, unify, type Invoice, type InvoiceFilter, type MatchResult } from './engine.ts';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const usd = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+const label = { matched: 'Matched', exception: 'Exception', no_po: 'No PO' } as const;
+const status = (m: MatchResult) => `<span class="status ${m.status}">${label[m.status]}</span>`;
 
 let legacy = structuredClone(legacySql);
 let state = unify(legacy, cloudJson, csvExport, csvExportedAt);
@@ -48,14 +50,13 @@ function renderTable() {
   const matches = filterInvoices(state.invoices, f);
   const page = paginate(matches, 5, cursor);
   $('#api').textContent = apiUrl(f, cursor);
-  $('#count').textContent = `${matches.length} result${matches.length === 1 ? '' : 's'} · page ${cursors.length}`;
+  $('#count').textContent = `${matches.length} result${matches.length === 1 ? '' : 's'}, page ${cursors.length}`;
   $('#rows').innerHTML = page.data.map(i => {
     const m = threeWayMatch(i, state.pos, state.receipts);
     return `<tr data-id="${esc(i.id)}" class="${i.id === selected ? 'sel' : ''}" tabindex="0">
-      <td><span class="src ${i.source}">${i.source}</span></td>
-      <td>${esc(i.number)}</td><td>${esc(i.vendor)}</td><td>${esc(i.jobNumber)}</td>
+      <td>${esc(i.number)}</td><td>${esc(i.vendor)}</td><td><span class="tag">${esc(i.jobNumber)}</span></td>
       <td class="num">${usd(i.amount)}</td><td>${i.status}</td>
-      <td><span class="badge ${m.status}">${m.status.replace('_', ' ')}</span></td></tr>`;
+      <td>${status(m)}</td><td class="src">${i.source}</td></tr>`;
   }).join('') || '<tr><td colspan="7" class="empty">No invoices match.</td></tr>';
   $<HTMLButtonElement>('#prev').disabled = cursors.length === 1;
   const next = $<HTMLButtonElement>('#next');
@@ -68,19 +69,38 @@ function renderTable() {
   });
 }
 
+// Line-by-line view of what threeWayMatch checked; flagged cells turn red.
+function matchGrid(inv: Invoice, m: MatchResult) {
+  const po = state.pos.find(p => p.number === inv.poNumber);
+  if (!po) return '';
+  const flagged = (code: string, kind: string) => m.exceptions.some(e => e.costCode === code && e.kind === kind);
+  const rows = inv.lines.map(l => {
+    const pl = po.lines.find(x => x.costCode === l.costCode);
+    const code = `<td><span class="tag">${esc(l.costCode)}</span></td><td>${esc(l.description)}</td>`;
+    if (!pl) return `<tr>${code}<td class="num bad" colspan="2">Not on ${esc(po.number)}</td></tr>`;
+    const got = state.receipts.filter(r => r.poNumber === po.number && r.costCode === l.costCode).reduce((s, r) => s + r.qtyReceived, 0);
+    return `<tr>${code}
+      <td class="num ${flagged(l.costCode, 'price_variance') ? 'bad' : ''}">${usd(l.unitPrice)} <span class="vs">/ ${usd(pl.unitPrice)}</span></td>
+      <td class="num ${flagged(l.costCode, 'qty_exceeds_received') ? 'bad' : ''}">${l.qty} <span class="vs">/ ${got}</span></td></tr>`;
+  }).join('');
+  return `<div class="table-wrap"><table class="grid"><thead><tr><th>Cost code</th><th>Line</th><th class="num">Price billed / PO</th><th class="num">Qty billed / received</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function renderDetail() {
   const inv = state.invoices.find(i => i.id === selected);
-  if (!inv) { $('#detail').innerHTML = '<p class="muted">Pick an invoice to see the unified record and its 3-way match.</p>'; return; }
+  if (!inv) { $('#detail').innerHTML = '<p class="note">Pick an invoice to check it against its PO and receipts. SH-0042 and 4472 have exceptions.</p>'; return; }
   const m = threeWayMatch(inv, state.pos, state.receipts);
   const findings = m.status === 'no_po'
     ? '<li>No purchase order referenced. Route to manual approval.</li>'
-    : m.exceptions.length ? m.exceptions.map(e => `<li><b>${e.kind.replace(/_/g, ' ')}</b>${e.costCode ? ` (${e.costCode})` : ''}: ${esc(e.detail)}</li>`).join('')
+    : m.exceptions.length ? m.exceptions.map(e => `<li class="bad"><b>${e.kind.replace(/_/g, ' ')}</b>${e.costCode ? ` (${e.costCode})` : ''}: ${esc(e.detail)}</li>`).join('')
     : '<li>Vendor, header total, PO price and received quantity all agree.</li>';
   $('#detail').innerHTML = `
-    <h3>${esc(inv.number)} <span class="badge ${m.status}">${m.status.replace('_', ' ')}</span></h3>
+    <p class="note" style="margin:16px 0 4px">${esc(inv.vendor)} · <span class="tag">${esc(inv.jobNumber)}</span> · ${inv.poNumber ? esc(inv.poNumber) : 'no PO'}</p>
+    <h3>${esc(inv.number)} ${status(m)}</h3>
+    ${matchGrid(inv, m)}
     <ul class="findings">${findings}</ul>
-    <p class="muted">Retainage held: ${usd(inv.retainage)} · amounts stored as integer cents</p>
-    <pre>${esc(JSON.stringify(inv, null, 2))}</pre>`;
+    <p class="muted" style="margin:12px 0 0">Retainage held ${usd(inv.retainage)}, amounts stored as integer cents</p>
+    <details><summary>Unified record</summary><pre>${esc(JSON.stringify(inv, null, 2))}</pre></details>`;
 }
 
 $('#filters').addEventListener('input', () => { cursors = [null]; renderTable(); });
@@ -108,7 +128,7 @@ $('#poll').addEventListener('click', () => {
   state = next;
   const time = new Date().toLocaleTimeString();
   const items = events.map(e => `<li><code>${e.type}</code> ${esc(e.id)}${e.fields ? ` <span class="muted">[${e.fields.join(', ')}]</span>` : ''}</li>`).join('');
-  $('#feed').insertAdjacentHTML('afterbegin', `<div class="poll"><div class="muted">${time} · poll #${step}: ${esc(what)}</div><ul>${items || '<li class="muted">no changes</li>'}</ul></div>`);
+  $('#feed').insertAdjacentHTML('afterbegin', `<div class="poll"><div class="muted">${time}, poll ${step}: ${esc(what)}</div><ul>${items || '<li class="muted">no changes</li>'}</ul></div>`);
   if (step === scripted.length) { $<HTMLButtonElement>('#poll').disabled = true; $('#poll').textContent = 'All scripted changes played'; }
   renderTable();
   renderDetail();

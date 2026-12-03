@@ -5,71 +5,130 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Construction AP Unifier</title>
 <meta name="description" content="Three construction accounting sources unified into one invoice API with generic filters, cursor pagination, a polling change feed and PO 3-way matching.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #f7f6f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6860; --line: #e3e0d8;
-    --accent: #1f6f4a; --warn: #a15c00; --bad: #b42318; --code: #f1efe9;
-    --legacy: #6d4c9f; --cloud: #1f5fa8; --csv: #8a6d1f;
+    --bg: #fafafa; --card: #ffffff; --raised: #f4f4f5;
+    --ink: #171717; --ink-2: #525252; --muted: #737373; --line: rgba(23,23,23,.08); --line-2: rgba(23,23,23,.14);
+    --accent: #1b6b45; --on-accent: #ffffff; --good: #16a34a; --bad: #c42b2b; --warn: #a15c00;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #a09d94; --line: #33322f;
-      --accent: #57c08d; --warn: #e3a14a; --bad: #f07a70; --code: #262624;
-      --legacy: #b49ae0; --cloud: #7fb2ec; --csv: #d9bd6a; }
+    :root:not([data-theme="light"]) {
+      --bg: #141415; --card: #19191b; --raised: #232325;
+      --ink: #ededed; --ink-2: #a1a1a6; --muted: #85858b; --line: rgba(237,237,237,.08); --line-2: rgba(237,237,237,.14);
+      --accent: #ededed; --on-accent: #141415; --good: #4cc38a; --bad: #e5484d; --warn: #e3a14a;
+    }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
-  header h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
-  header p { margin: 0 0 4px; color: var(--muted); max-width: 760px; }
-  header a { color: var(--accent); }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-top: 20px; }
-  h2 { font-size: 17px; margin: 0 0 4px; }
-  h2 small { font-weight: 400; color: var(--muted); }
-  h3 { font-size: 16px; margin: 0 0 8px; }
-  .muted { color: var(--muted); font-size: 13px; }
-  pre, code { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  pre { background: var(--code); border-radius: 8px; padding: 12px; overflow: auto; max-height: 320px; margin: 10px 0 0; white-space: pre; }
-  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--accent); }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/22px var(--sans); }
+  main { max-width: 1120px; margin: 0 auto; padding: 48px 16px 64px; }
+  a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+  a:hover { text-decoration-color: currentColor; }
+
+  header h1 { font-size: 32px; line-height: 1.15; font-weight: 500; margin: 0 0 12px; letter-spacing: -0.01em; }
+  header .lede { margin: 0 0 12px; color: var(--ink-2); font-size: 18px; line-height: 28px; max-width: 40rem; }
+  .meta { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0; }
+
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; margin-top: 24px; }
+  .split { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; }
+  .split section { margin-top: 24px; }
+  h2 { font-size: 17px; line-height: 24px; font-weight: 500; margin: 0; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  h2 .step { font: 12px/16px var(--mono); color: var(--muted); }
+  h2 .count { font: 12px/16px var(--mono); color: var(--muted); margin-left: auto; }
+  h3 { font-size: 16px; line-height: 24px; font-weight: 500; margin: 0 0 12px; display: flex; gap: 12px; align-items: center; }
+  .note { color: var(--ink-2); font-size: 14px; line-height: 20px; margin: 4px 0 0; }
+  .muted { color: var(--muted); font-size: 13px; line-height: 20px; }
+
+  pre, code { font: 12px/18px var(--mono); }
+  pre { background: var(--raised); border-radius: 8px; padding: 12px 16px; overflow: auto; max-height: 320px; margin: 16px 0 0; }
+
+  button { font: 500 14px/20px var(--sans); height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); cursor: pointer;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease), transform 120ms var(--ease); }
+  button:hover:not(:disabled) { background: var(--raised); }
+  button:active:not(:disabled) { transform: scale(.98); }
   button:disabled { opacity: .45; cursor: default; }
-  button[aria-pressed="true"], button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .tabs, .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
-  #filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
-  label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
-  input, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
-  #api { display: block; margin-top: 12px; padding: 8px 10px; background: var(--code); border-radius: 7px; overflow-x: auto; white-space: nowrap; }
-  .table-wrap { overflow-x: auto; margin-top: 10px; }
-  table { width: 100%; border-collapse: collapse; min-width: 640px; }
-  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
-  th { font-size: 12px; color: var(--muted); font-weight: 600; }
-  td.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover, tbody tr.sel { background: var(--code); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.primary:hover:not(:disabled) { background: var(--accent); opacity: .9; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .seg { display: inline-flex; gap: 4px; padding: 4px; margin-top: 16px; background: var(--raised); border-radius: 12px; flex-wrap: wrap; }
+  .seg button { border-color: transparent; background: transparent; color: var(--ink-2); }
+  .seg button:hover:not(:disabled) { background: transparent; color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); border-color: var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
+  .row .muted { margin-left: 8px; }
+  #filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 16px; }
+  label { display: grid; gap: 4px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+  input, select { font: 14px/20px var(--sans); height: 36px; color: var(--ink); background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; padding: 0 12px; }
+  input::placeholder { color: var(--muted); }
+  #api { display: block; margin-top: 16px; padding: 8px 12px; background: var(--raised); border-radius: 8px; overflow-x: auto; white-space: nowrap; color: var(--ink-2); }
+
+  .table-wrap { overflow-x: auto; margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  #list { min-width: 680px; }
+  th, td { text-align: left; padding: 0 12px; height: 40px; border-bottom: 1px solid var(--line); font-size: 14px; white-space: nowrap; }
+  th:first-child, td:first-child { padding-left: 0; }
+  th { font-size: 13px; color: var(--muted); font-weight: 400; height: 32px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  th.num { text-align: right; }
+  #rows tr { cursor: pointer; transition: background-color 150ms var(--ease); }
+  #rows tr:hover { background: var(--raised); }
+  #rows tr.sel { background: var(--raised); box-shadow: inset 2px 0 0 var(--ink); }
+  #rows tr.sel td:first-child { padding-left: 8px; }
   td.empty { text-align: center; color: var(--muted); cursor: default; }
-  .src { font: 11px/1 ui-monospace, Menlo, monospace; padding: 3px 6px; border-radius: 5px; border: 1px solid currentColor; }
-  .src.legacy-sql { color: var(--legacy); } .src.cloud-json { color: var(--cloud); } .src.csv-export { color: var(--csv); }
-  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; color: #fff; white-space: nowrap; }
-  .badge.matched { background: var(--accent); } .badge.exception { background: var(--bad); } .badge.no_po { background: var(--warn); }
-  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-  .findings { margin: 0; padding-left: 18px; }
-  .poll { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
-  .poll ul { margin: 4px 0 0; padding-left: 18px; }
-  footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
-  @media (max-width: 760px) { .split { grid-template-columns: 1fr; } header h1 { font-size: 23px; } }
+
+  .tag { font: 12px/16px var(--mono); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: 4px; color: var(--ink); white-space: nowrap; }
+  .src { font: 12px/16px var(--mono); color: var(--muted); }
+  .status { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; }
+  .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .status.matched::before { background: var(--good); }
+  .status.exception::before { background: var(--bad); }
+  .status.no_po::before { background: var(--warn); }
+
+  .grid td, .grid th { font-size: 13px; height: 36px; }
+  .grid td.bad { color: var(--bad); font-weight: 500; }
+  .grid .vs { color: var(--muted); }
+  .findings { margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+  .findings li { font-size: 14px; line-height: 20px; color: var(--ink-2); padding-left: 16px; position: relative; }
+  .findings li::before { content: ""; position: absolute; left: 0; top: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--line-2); }
+  .findings li.bad::before { background: var(--bad); }
+  .findings b { color: var(--ink); font-weight: 500; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+
+  .poll { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .poll ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .poll li { font-size: 13px; line-height: 20px; }
+  .poll code { color: var(--ink); }
+
+  footer { margin-top: 32px; color: var(--muted); font-size: 13px; line-height: 20px; }
+  @media (max-width: 860px) {
+    main { padding-top: 32px; }
+    .split { grid-template-columns: 1fr; gap: 0; }
+    header h1 { font-size: 28px; }
+    header .lede { font-size: 16px; line-height: 24px; }
+    section { padding: 16px; }
+  }
 </style>
 </head>
 <body>
 <main>
   <header>
     <h1>Construction AP Unifier</h1>
-    <p>Three accounting systems a contractor might run (an on-prem SQL export, a cloud JSON API and a spreadsheet CSV) normalized into one invoice model. One query surface, cursor pagination, events for a system with no webhooks, and PO/receipt 3-way matching.</p>
-    <p class="muted">A demo by Devansh Khare. All data is mock. Not affiliated with any vendor. <a href="https://github.com/kharedevansh11/construction-ap-unifier">Source and tests</a></p>
+    <p class="lede">One invoice API over the systems a contractor actually runs: an on-prem SQL export with no API, a cloud accounting API and a spreadsheet CSV.</p>
+    <p class="meta">A demo by Devansh Khare · all data is mock · not affiliated with any vendor · <a href="https://github.com/kharedevansh11/construction-ap-unifier">Source and tests</a></p>
   </header>
 
   <section>
-    <h2>1. Raw sources <small>· same kind of record, three shapes</small></h2>
-    <p class="muted">Job numbers, cost codes, dates, money and status all arrive in different formats.</p>
-    <div class="tabs">
+    <h2><span class="step">01</span>Raw sources</h2>
+    <p class="note">The same kind of record in three shapes. Job numbers, cost codes, dates, money and status all arrive differently.</p>
+    <div class="seg" role="group" aria-label="Source">
       <button data-raw="legacy-sql">On-prem SQL export</button>
       <button data-raw="cloud-json">Cloud JSON API</button>
       <button data-raw="csv-export">CSV export</button>
@@ -78,7 +137,7 @@
   </section>
 
   <section>
-    <h2>2. One query over every source <small>· <span id="count"></span></small></h2>
+    <h2><span class="step">02</span>One query over every source <span class="count" id="count"></span></h2>
     <div id="filters">
       <label>Source
         <select id="f-source"><option value="">Any</option><option>legacy-sql</option><option>cloud-json</option><option>csv-export</option></select>
@@ -92,28 +151,28 @@
     </div>
     <code id="api"></code>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>Source</th><th>Invoice</th><th>Vendor</th><th>Job</th><th style="text-align:right">Amount</th><th>Status</th><th>3-way match</th></tr></thead>
+      <table id="list">
+        <thead><tr><th>Invoice</th><th>Vendor</th><th>Job</th><th class="num">Amount</th><th>Status</th><th>3-way match</th><th>Source</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <div class="row"><button id="prev">← Prev</button><button id="next">Next →</button><span class="muted">Keyset cursor on (updated_at, id), stable while records change</span></div>
+    <div class="row"><button id="prev">Previous</button><button id="next">Next</button><span class="muted">Keyset cursor on (updated_at, id), stable while records change</span></div>
   </section>
 
   <div class="split">
     <section>
-      <h2>3. Invoice detail and 3-way match</h2>
+      <h2><span class="step">03</span>Invoice vs PO vs receipts</h2>
       <div id="detail"></div>
     </section>
     <section>
-      <h2>4. Webhooks where none exist</h2>
-      <p class="muted">The on-prem system has no events. Each poll re-reads it, diffs against the last snapshot and emits webhook-style events.</p>
+      <h2><span class="step">04</span>Webhooks where none exist</h2>
+      <p class="note">The on-prem system has no events. Each poll re-reads it, diffs against the last snapshot and emits webhook-style events.</p>
       <div class="row"><button id="poll" class="primary">Poll legacy system</button><button id="reset">Reset</button></div>
       <div id="feed"></div>
     </section>
   </div>
 
-  <footer>Runs entirely in your browser. TypeScript engine with unit tests; see the repository README for design notes and limits.</footer>
+  <footer>Runs entirely in your browser. TypeScript engine with unit tests. The repository README covers design notes and limits.</footer>
 </main>
 <script type="module" src="app.js"></script>
 </body>
